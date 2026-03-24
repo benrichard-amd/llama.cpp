@@ -343,7 +343,23 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
 
             // For some quantization types MMQ can have lower peak TOPS than hipBLAS
             //     so it's only faster for sufficiently small batch sizes:
+            // Benchmarked on gfx1100 (RX 7900 XTX) with ROCm 7.2:
+            // - Q4_0/Q4_1/Q5_0/Q5_1/Q8_0: hipBLAS (dequant path) is faster for ne11 > 32
+            //   because the WMMA MMQ kernel on RDNA3 uses DATA_LAYOUT_I_MAJOR_MIRRORED
+            //   (same as Volta) which adds transpose overhead and achieves only ~16 TFLOPS
+            //   vs hipBLAS achieving ~40 TFLOPS for these simple quant types at large batch.
+            // - Q4_K/Q5_K: MMQ is competitive/better at large batch (53 vs 37 TFLOPS for Q4_K)
+            //   due to the more complex dequantization cost in the hipBLAS path.
+            // - Q2_K/Q6_K/IQ2_XS/IQ2_S: already handled with specific thresholds below.
+            //printf("%d %d\n", type, ne11);
             switch (type) {
+                case GGML_TYPE_Q4_0:
+                //case GGML_TYPE_Q4_1:
+                case GGML_TYPE_Q5_0:
+                //case GGML_TYPE_Q5_1:
+                case GGML_TYPE_Q8_0:
+                    // hipBLAS wins above this threshold on RDNA3 (gfx1100):
+                    return ne11 <= 32;
                 case GGML_TYPE_Q2_K:
                     return ne11 <= 128;
                 case GGML_TYPE_Q6_K:
